@@ -1,6 +1,7 @@
 // =============================================================================
 //  gpu.cpp - Implementación de texturas y desenfoque
 // =============================================================================
+#include "render/d3d12_api.h"
 #include "render/gpu.h"
 
 #include <d3d11.h>        // DirectX 11 (cuando el juego, u otro client, lo usa)
@@ -220,7 +221,7 @@ bool CreatePipeline() {
 
     ComPtr<ID3DBlob> serialized;
     ComPtr<ID3DBlob> errors;
-    if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors)) ||
+    if (FAILED(d3d12api::SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors)) ||  // (by name: render/d3d12_api.h)
         FAILED(g_device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(),
                                              IID_PPV_ARGS(&g_rootSignature)))) {
         log::Error("No se pudo crear la root signature del desenfoque.");

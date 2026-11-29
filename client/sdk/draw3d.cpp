@@ -1388,7 +1388,7 @@ bool Init() {
     log::Info("SDK: dibujo en el mundo listo (Tessellator juego+0x{:X}, mallas juego+0x{:X}, materiales juego+0x{:X}).",
               begin.address - GameBase(), mesh.address - GameBase(), g_materialGroup - GameBase());
 
-    const ScanResult outline = FindPattern(kRenderOutline);
+    const ScanResult outline = FindFunction(kRenderOutline);  // (FindFunction: also when another client hooked it first)
     if (outline.matches == 1) {
         void* target = reinterpret_cast<void*>(outline.address);
         if (hooks::Create(target, reinterpret_cast<void*>(&RenderOutlineDetour), reinterpret_cast<void**>(&g_renderOutline),
@@ -1397,7 +1397,7 @@ bool Init() {
             g_outlineHooked.store(true);
         }
     }
-    const ScanResult caller = FindPattern(kOutlineCaller);
+    const ScanResult caller = FindFunction(kOutlineCaller);
     if (caller.matches == 1 && g_outlineHooked.load()) {
         void* target = reinterpret_cast<void*>(caller.address);
         if (!hooks::Create(target, reinterpret_cast<void*>(&OutlineCallerDetour), reinterpret_cast<void**>(&g_outlineCaller),

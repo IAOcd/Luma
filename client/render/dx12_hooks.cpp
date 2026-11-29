@@ -18,6 +18,7 @@
 //    IDXGISwapChain3:  39 = ResizeBuffers1
 //    ID3D12CommandQueue: 10 = ExecuteCommandLists
 // =============================================================================
+#include "render/d3d12_api.h"
 #include "render/dx12_hooks.h"
 
 #include <windows.h>
@@ -440,7 +441,7 @@ bool ReadVTables(VTableAddresses& out) {
 
         HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
         if (SUCCEEDED(hr)) {
-            hr = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
+            hr = d3d12api::CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));  // (by name: render/d3d12_api.h)
         }
         if (SUCCEEDED(hr)) {
             D3D12_COMMAND_QUEUE_DESC queueDesc{};
@@ -476,8 +477,53 @@ bool ReadVTables(VTableAddresses& out) {
             log::Info("V-Sync: tearing {} en esta PC.", g_tearingSupported ? "soportado" : "NO soportado");
             ok = true;
         } else {
-            log::Error("No se pudo crear la swapchain DX12 de prueba (HRESULT 0x{:08X}).",
-                       static_cast<unsigned>(hr));
+            log::Warn("No se pudo crear la swapchain DX12 de prueba (HRESULT 0x{:08X}): se prueba con DirectX 11.",
+                      static_cast<unsigned>(hr));
+        }
+    }
+    // PLAN B, DIRECTX 11: since the update of 2026-11-26 the game brings a
+    // d3d12.dll of its own that makes DirectX 12 fail on purpose (it only
+    // answers "error"), so the game draws with DirectX 11. The functions Luma
+    // hooks to draw (Present, ResizeBuffers, CreateSwapChainForHwnd) are
+    // dxgi.dll's, the same for both: a DirectX 11 test swapchain finds them
+    // just as well. Only ExecuteCommandLists (DirectX 12 only) stays without
+    // a hook, and it isn't needed with DirectX 11.
+    if (!ok) {
+        ComPtr<IDXGIFactory2> factory;
+        ComPtr<ID3D11Device> device;
+        ComPtr<IDXGISwapChain1> swapchain;
+        HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
+        if (SUCCEEDED(hr)) {
+            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
+        }
+        if (SUCCEEDED(hr)) {
+            DXGI_SWAP_CHAIN_DESC1 desc{};
+            desc.Width = 100;
+            desc.Height = 100;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            desc.BufferCount = 2;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            hr = factory->CreateSwapChainForHwnd(device.Get(), window, &desc, nullptr, nullptr, &swapchain);
+        }
+        if (SUCCEEDED(hr)) {
+            out.present = VTableEntry(swapchain.Get(), kPresentIndex);
+            out.resizeBuffers = VTableEntry(swapchain.Get(), kResizeBuffersIndex);
+            out.present1 = VTableEntry(swapchain.Get(), kPresent1Index);
+            out.resizeBuffers1 = VTableEntry(swapchain.Get(), kResizeBuffers1Index);
+            out.executeCommandLists = nullptr;
+            out.createSwapChainForHwnd = VTableEntry(factory.Get(), kCreateSwapChainForHwndIndex);
+            ComPtr<IDXGIFactory5> factory5;
+            BOOL tearing = FALSE;
+            if (SUCCEEDED(factory.As(&factory5)) &&
+                SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing)))) {
+                g_tearingSupported = tearing == TRUE;
+            }
+            log::Info("Overlay: test swapchain made with DirectX 11 (the game's DirectX 12 isn't available).");
+            ok = true;
+        } else {
+            log::Error("No se pudo crear la swapchain de prueba (ni DX12 ni DX11, HRESULT 0x{:08X}).", static_cast<unsigned>(hr));
         }
     }
 
@@ -507,10 +553,14 @@ bool CreateHooks() {
     ok &= hooks::Create(addresses.resizeBuffers1, reinterpret_cast<void*>(&ResizeBuffers1Detour),
                         reinterpret_cast<void**>(&g_originalResizeBuffers1),
                         "IDXGISwapChain3::ResizeBuffers1");
-    ok &= hooks::Create(addresses.executeCommandLists,
-                        reinterpret_cast<void*>(&ExecuteCommandListsDetour),
-                        reinterpret_cast<void**>(&g_originalExecuteCommandLists),
-                        "ID3D12CommandQueue::ExecuteCommandLists");
+    // (DirectX 12 only: with the DirectX 11 test swapchain there's none, and
+    // the game draws with DirectX 11 then: it isn't needed)
+    if (addresses.executeCommandLists != nullptr) {
+        ok &= hooks::Create(addresses.executeCommandLists,
+                            reinterpret_cast<void*>(&ExecuteCommandListsDetour),
+                            reinterpret_cast<void**>(&g_originalExecuteCommandLists),
+                            "ID3D12CommandQueue::ExecuteCommandLists");
+    }
     // (Si este falla, Luma funciona igual: solo el V-Sync off queda a medias.)
     if (addresses.createSwapChainForHwnd != nullptr &&
         !hooks::Create(addresses.createSwapChainForHwnd, reinterpret_cast<void*>(&CreateSwapChainForHwndDetour),

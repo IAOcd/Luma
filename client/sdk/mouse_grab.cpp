@@ -260,9 +260,9 @@ bool Init(ProgressFn progress) {
     constexpr int kSteps = 5;
     const std::int64_t start = perf::Now();
     if (progress) progress(0, kSteps);
-    const ScanResult grab = FindPattern(kGrabPattern);
+    const ScanResult grab = FindFunction(kGrabPattern);  // (FindFunction: also when another client hooked it first)
     if (progress) progress(1, kSteps);
-    const ScanResult release = FindPattern(kReleasePattern);
+    const ScanResult release = FindFunction(kReleasePattern);
     if (progress) progress(2, kSteps);
     const ScanResult wndProc = FindPattern(kWndProcPattern);
     if (progress) progress(3, kSteps);
